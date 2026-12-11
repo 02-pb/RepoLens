@@ -38,25 +38,64 @@ const features = [
 
 function App() {
   const [repoUrl, setRepoUrl] = useState("");
-  const [message, setMessage] = useState("");
+const [message, setMessage] = useState("");
+const [isLoading, setIsLoading] = useState(false);
+const [repoId, setRepoId] = useState("");
+ 
+const handleAnalyze = async (e) => {
+  e.preventDefault();
 
-  const handleAnalyze = (e) => {
-    e.preventDefault();
+  if (!repoUrl.trim()) {
+    setMessage("Please enter a GitHub repository URL.");
+    return;
+  }
 
-    if (!repoUrl.trim()) {
-      setMessage("Please enter a GitHub repository URL.");
-      return;
+  if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/?$/.test(repoUrl.trim())) {
+    setMessage("Please enter a valid public GitHub repository URL.");
+    return;
+  }
+
+  setIsLoading(true);
+  setMessage("");
+
+  try {
+    const API_URL = import.meta.env.VITE_API_URL;
+
+    if (!API_URL) {
+      throw new Error("Backend URL is not configured. Check your .env file.");
     }
 
-    if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/?$/.test(repoUrl.trim())) {
-      setMessage("Please enter a valid public GitHub repository URL.");
-      return;
+    const response = await fetch(`${API_URL}/api/repositories`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        url: repoUrl.trim(),
+          branch: "feature/frontend-ui",
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Repository submission failed.");
     }
 
+    if (!data._id) {
+      throw new Error("Backend did not return a repository ID.");
+    }
+setRepoId(data._id);
     setMessage(
-      "URL received! Repository analysis will be enabled when the backend is connected."
+      `Repository submitted successfully! ID: ${data._id} | Status: ${data.status}`
     );
-  };
+  } catch (error) {
+    setMessage(error.message || "Something went wrong.");
+  } finally {
+    setIsLoading(false);
+  }
+};
+
 
   return (
     <div className="min-h-screen overflow-hidden bg-[#08090e] text-white">
@@ -142,11 +181,13 @@ function App() {
                 </div>
 
                 <button
-                  type="submit"
-                  className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-7 py-4 text-sm font-semibold shadow-lg shadow-violet-600/20 transition hover:scale-[1.02] hover:from-violet-500 hover:to-blue-500"
-                >
-                  Analyze Repository <span className="ml-2">→</span>
-                </button>
+  type="submit"
+  disabled={isLoading}
+  className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-7 py-4 text-sm font-semibold shadow-lg shadow-violet-600/20 transition hover:scale-[1.02] hover:from-violet-500 hover:to-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+>
+  {isLoading ? "Submitting..." : "Analyze Repository"}
+  <span className="ml-2">→</span>
+</button>
               </form>
 
               {message && (
