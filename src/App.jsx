@@ -1,4 +1,4 @@
-
+import { useNavigate } from "react-router-dom";
 import { useState } from "react";
 
 const features = [
@@ -41,6 +41,11 @@ function App() {
 const [message, setMessage] = useState("");
 const [isLoading, setIsLoading] = useState(false);
 const [repoId, setRepoId] = useState("");
+const [repoTree, setRepoTree] = useState([]);
+const [selectedFile, setSelectedFile] = useState("");
+const [fileContent, setFileContent] = useState("");
+const [isRepoReady, setIsRepoReady] = useState(false);
+const navigate = useNavigate();
  
 const handleAnalyze = async (e) => {
   e.preventDefault();
@@ -56,7 +61,8 @@ const handleAnalyze = async (e) => {
   }
 
   setIsLoading(true);
-  setMessage("");
+setIsRepoReady(false);
+setMessage("");
 
   try {
     const API_URL = import.meta.env.VITE_API_URL;
@@ -66,15 +72,14 @@ const handleAnalyze = async (e) => {
     }
 
     const response = await fetch(`${API_URL}/api/repositories`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        url: repoUrl.trim(),
-          branch: "feature/frontend-ui",
-      }),
-    });
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    url: repoUrl.trim(),
+  }),
+});
 
     const data = await response.json();
 
@@ -86,9 +91,58 @@ const handleAnalyze = async (e) => {
       throw new Error("Backend did not return a repository ID.");
     }
 setRepoId(data._id);
-    setMessage(
-      `Repository submitted successfully! ID: ${data._id} | Status: ${data.status}`
-    );
+
+let currentStatus = data.status;
+setMessage(`Repository submitted! Status: ${currentStatus}`);
+
+for (let attempt = 0; attempt < 60; attempt++) {
+  if (currentStatus === "ready" || currentStatus === "failed") {
+    break;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+
+  const statusResponse = await fetch(
+    `${API_URL}/api/repositories/${data._id}`
+  );
+
+  if (!statusResponse.ok) {
+    throw new Error("Unable to check repository status.");
+  }
+
+  const statusData = await statusResponse.json();
+  currentStatus = statusData.status;
+
+  setMessage(`Repository indexing status: ${currentStatus}`);
+}
+
+if (currentStatus === "ready") {
+  setMessage("Repository is ready! Loading repository files...");
+
+  const treeResponse = await fetch(
+    `${API_URL}/api/repositories/${data._id}/tree`
+  );
+
+  if (!treeResponse.ok) {
+    throw new Error("Unable to load repository files.");
+  }
+
+  const treeData = await treeResponse.json();
+
+  setRepoTree(treeData.tree || []);
+setIsRepoReady(true);
+
+// Save repository details for the Assistant page
+sessionStorage.setItem("repolens_repo_id", data._id);
+sessionStorage.setItem("repolens_repo_url", repoUrl.trim());
+
+// Open AI Assistant automatically
+navigate("/assistant");
+} else if (currentStatus === "failed") {
+  setMessage("Repository indexing failed. Please try again.");
+} else {
+  setMessage("Repository is still processing. Please check again later.");
+}
   } catch (error) {
     setMessage(error.message || "Something went wrong.");
   } finally {
@@ -96,6 +150,29 @@ setRepoId(data._id);
   }
 };
 
+
+const handleFileClick = async (filePath) => {
+  try {
+    const API_URL = import.meta.env.VITE_API_URL;
+
+    setSelectedFile(filePath);
+    setFileContent("");
+
+    const response = await fetch(
+      `${API_URL}/api/repositories/${repoId}/files?path=${encodeURIComponent(filePath)}`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to load file content.");
+    }
+
+    setFileContent(data.content || "This file is empty.");
+  } catch (error) {
+    setFileContent(error.message || "Failed to load file.");
+  }
+};
 
   return (
     <div className="min-h-screen overflow-hidden bg-[#08090e] text-white">
@@ -124,12 +201,25 @@ setRepoId(data._id);
             </a>
           </div>
 
-          <a
-            href="#analyze"
-            className="rounded-lg border border-white/15 px-5 py-2.5 text-sm font-medium transition hover:border-violet-400 hover:bg-violet-500/10"
-          >
-            Get Started <span className="ml-1">↗</span>
-          </a>
+          
+<div className="flex items-center gap-3">
+  {isRepoReady && (
+  <a
+    href="/assistant"
+    className="rounded-lg bg-gradient-to-r from-violet-600 to-blue-600 px-5 py-2.5 text-sm font-medium transition hover:opacity-90"
+  >
+    AI Assistant ↗
+  </a>
+)}
+
+  <a
+    href="#analyze"
+    className="rounded-lg border border-white/15 px-5 py-2.5 text-sm font-medium transition hover:border-violet-400 hover:bg-violet-500/10"
+  >
+    Get Started <span className="ml-1">↗</span>
+  </a>
+</div>
+
         </div>
       </nav>
 
@@ -185,7 +275,7 @@ setRepoId(data._id);
   disabled={isLoading}
   className="rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-7 py-4 text-sm font-semibold shadow-lg shadow-violet-600/20 transition hover:scale-[1.02] hover:from-violet-500 hover:to-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
 >
-  {isLoading ? "Submitting..." : "Analyze Repository"}
+  {isLoading ? "Analyzing..." : "Analyze Repository"}
   <span className="ml-2">→</span>
 </button>
               </form>
@@ -200,7 +290,68 @@ setRepoId(data._id);
                 <span className="mr-2">✦</span>
                 Built for developers, researchers and engineering teams.
               </p>
-            </div>
+                        </div>
+
+            
+            {/* REPOSITORY FILE EXPLORER */}
+            {repoTree.length > 0 && (
+              <div className="mx-auto mt-12 max-w-4xl rounded-2xl border border-white/10 bg-[#10121a] p-6 text-left">
+                <div className="mb-5 flex items-center justify-between">
+                  <h2 className="text-xl font-semibold">
+                    Repository Files
+                  </h2>
+                  <span className="text-xs text-violet-400">
+                    {repoTree.length} items
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {repoTree.map((item) => (
+                    <div
+                      key={item.path}
+                      onClick={() => {
+                      if (item.type === "blob") {
+                        handleFileClick(item.path);
+                      }
+                    }}
+                      className={`flex items-center gap-3 rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-3 ${
+                        item.type === "blob"
+                          ? "cursor-pointer transition hover:border-violet-400/40 hover:bg-violet-500/10"
+                          : ""
+                      }`}
+                    >
+                      <span className="text-violet-400">
+                        {item.type === "tree" ? "📁" : "📄"}
+                      </span>
+                      <span className="text-sm text-gray-300">
+                        {item.path}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+{/* FILE CONTENT VIEWER */}
+{selectedFile && (
+  <div className="mx-auto mt-6 max-w-4xl overflow-hidden rounded-2xl border border-violet-400/20 bg-[#10121a] text-left">
+    <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+      <h3 className="text-sm font-semibold text-violet-300">
+        {selectedFile}
+      </h3>
+      <span className="text-xs text-gray-500">
+        FILE CONTENT
+      </span>
+    </div>
+
+    <pre className="max-h-[500px] overflow-auto p-5 text-sm leading-7 text-gray-300">
+      <code>
+        {fileContent || "Loading file content..."}
+      </code>
+    </pre>
+  </div>
+)}
+
 
             {/* DASHBOARD PREVIEW */}
             <div className="mx-auto mt-24 max-w-4xl text-left">
